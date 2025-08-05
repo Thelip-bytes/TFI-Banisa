@@ -14,11 +14,14 @@ const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerH
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.insertBefore(renderer.domElement, document.body.firstChild);
 
-// --- Lighting ---
-const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+// --- Lighting (Brightened) ---
+const hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.0);
+scene.add(hemisphereLight);
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
 scene.add(ambientLight);
-const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+const directionalLight = new THREE.DirectionalLight(0xffffff, 1.2);
 directionalLight.position.set(20, 30, 10);
+directionalLight.castShadow = true;
 scene.add(directionalLight);
 
 // --- Physics World Setup ---
@@ -40,12 +43,13 @@ const playerSphere = new THREE.Mesh(
     new THREE.SphereGeometry(PLAYER_RADIUS, 16, 16),
     new THREE.MeshStandardMaterial({ color: 0xffff00, metalness: 0.8, roughness: 0.1 })
 );
+playerSphere.visible = false; // Hide the ball for a first-person view
 scene.add(playerSphere);
 
 const playerBody = new CANNON.Body({
     mass: 5,
     shape: new CANNON.Sphere(PLAYER_RADIUS),
-    angularDamping: 0.4 // Helps the ball to stop rolling
+    angularDamping: 0.4
 });
 const startX = (19 - maze[0].length / 2) * CELL_SIZE;
 const startZ = (1 - maze.length / 2) * CELL_SIZE;
@@ -134,8 +138,8 @@ function animate() {
         const force = new CANNON.Vec3(0, 0, 0);
         if (keyState['KeyW']) force.vadd(new CANNON.Vec3(forward.x, 0, forward.z).scale(moveForce), force);
         if (keyState['KeyS']) force.vsub(new CANNON.Vec3(forward.x, 0, forward.z).scale(moveForce), force);
-        if (keyState['KeyA']) force.vadd(new CANNON.Vec3(right.x, 0, right.z).scale(moveForce), force);
-        if (keyState['KeyD']) force.vsub(new CANNON.Vec3(right.x, 0, right.z).scale(moveForce), force);
+        if (keyState['KeyD']) force.vadd(new CANNON.Vec3(right.x, 0, right.z).scale(moveForce), force);
+        if (keyState['KeyA']) force.vsub(new CANNON.Vec3(right.x, 0, right.z).scale(moveForce), force);
         
         playerBody.applyForce(force);
     }
@@ -144,12 +148,11 @@ function animate() {
     playerSphere.position.copy(playerBody.position);
     playerSphere.quaternion.copy(playerBody.quaternion);
 
-    // Camera rig follows player, camera stays behind rig
-    cameraPivot.position.copy(playerSphere.position);
-    camera.position.set(0, 1.0, 1.5); // Fixed offset from pivot
-    camera.position.applyQuaternion(cameraPivot.quaternion);
-    camera.position.add(cameraPivot.position);
-    camera.lookAt(playerSphere.position);
+    // --- THIS IS THE FIX FOR FIRST-PERSON VIEW ---
+    // Update camera to a first-person view
+    cameraPivot.position.copy(playerBody.position); // The pivot is at the player's physics position
+    camera.position.copy(cameraPivot.position);    // The camera is at the pivot's position
+    camera.quaternion.copy(cameraPivot.quaternion); // The camera's rotation matches the pivot's (mouse look)
     
     drawMinimap();
     renderer.render(scene, camera);
