@@ -1,0 +1,2 @@
+cd /workspaces/TFI-Banisa/frontend
+npx serve frontend
