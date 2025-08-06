@@ -1,6 +1,5 @@
 import * as THREE from 'https://cdn.skypack.dev/three@0.132.2';
 import * as CANNON from 'https://cdn.skypack.dev/cannon-es';
-// --- NEW --- Import the correct loader for .hdr files
 import { RGBELoader } from 'https://cdn.skypack.dev/three@0.132.2/examples/jsm/loaders/RGBELoader.js';
 
 // --- HTML Elements ---
@@ -14,52 +13,39 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-// --- NEW --- These settings are important for making the HDR lighting look correct
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.outputEncoding = THREE.sRGBEncoding;
 document.body.insertBefore(renderer.domElement, document.body.firstChild);
 
+// --- Audio Listener ---
+const listener = new THREE.AudioListener();
+camera.add(listener);
 
 // --- ENVIRONMENT AND LIGHTING (HDRI METHOD) ---
-
-// 1. Use the RGBELoader for the .hdr file
 const rgbeLoader = new RGBELoader();
 rgbeLoader.load('./textures/kloofendal_48d_partly_cloudy_puresky_1k.hdr', (texture) => {
-    // This mapping is crucial for panoramic images
     texture.mapping = THREE.EquirectangularReflectionMapping;
-    
-    // Set the texture as both the background and the environment lighting
     scene.background = texture;
-    scene.environment = texture; 
+    scene.environment = texture;
 });
-
-// 2. Fog
-// We'll use a light blue that matches the sky in the HDRI
-const fogColor = 0x87CEEB; 
+const fogColor = 0x87CEEB;
 scene.fog = new THREE.FogExp2(fogColor, 0.015);
 
-// 3. Main Directional Light (acts as the sun)
-// With the HDRI providing ambient light, we can simplify our other lights.
-const directionalLight = new THREE.DirectionalLight(0xffffff, 1.0); // Intensity of 1 is good
+const directionalLight = new THREE.DirectionalLight(0xffffff, 1.0);
 directionalLight.position.set(20, 30, 10);
 directionalLight.castShadow = true;
 scene.add(directionalLight);
 
-
-// --- Texture Loading (Other textures) ---
+// --- Texture & Audio Loading ---
 const textureLoader = new THREE.TextureLoader();
+const audioLoader = new THREE.AudioLoader();
 const floorTexture = textureLoader.load('./textures/floor/179_parquet geometric pattern texture-seamless.jpg');
 const wallTexture = textureLoader.load('./textures/wall/92_slate wall surface texture-seamless.jpg');
 const posterTexture = textureLoader.load('./textures/wallposters/ustrthere.png');
 
 // --- Configure Texture Tiling ---
-wallTexture.wrapS = THREE.RepeatWrapping;
-wallTexture.wrapT = THREE.RepeatWrapping;
-wallTexture.repeat.set(1, 1);
-
-floorTexture.wrapS = THREE.RepeatWrapping;
-floorTexture.wrapT = THREE.RepeatWrapping;
-floorTexture.repeat.set(40, 40);
+wallTexture.wrapS = THREE.RepeatWrapping; wallTexture.wrapT = THREE.RepeatWrapping; wallTexture.repeat.set(1, 1);
+floorTexture.wrapS = THREE.RepeatWrapping; floorTexture.wrapT = THREE.RepeatWrapping; floorTexture.repeat.set(40, 40);
 
 // --- Physics World Setup ---
 const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.82, 0) });
@@ -114,6 +100,7 @@ const PLAYER_RADIUS = 0.3;
 const CELL_SIZE = 2.0;
 const WALL_HEIGHT = 2.0;
 const HEAD_HEIGHT = 1.0;
+const START_POS = { x: (19 - maze[0].length / 2) * CELL_SIZE, y: PLAYER_RADIUS, z: (1 - maze.length / 2) * CELL_SIZE };
 
 // --- Player Visual Model ---
 const playerVisualModel = new THREE.Group();
@@ -131,9 +118,7 @@ const playerBody = new CANNON.Body({
     shape: new CANNON.Sphere(PLAYER_RADIUS),
     angularDamping: 1.0
 });
-const startX = (19 - maze[0].length / 2) * CELL_SIZE;
-const startZ = (1 - maze.length / 2) * CELL_SIZE;
-playerBody.position.set(startX, PLAYER_RADIUS, startZ);
+playerBody.position.set(START_POS.x, START_POS.y, START_POS.z);
 world.addBody(playerBody);
 
 // --- Camera Rig/Pivot ---
@@ -174,10 +159,6 @@ scene.add(floorMesh);
 
 /**
  * Creates a poster (a thin plane) and places it slightly in front of a wall face.
- * @param {number} row - The row in the maze grid where the wall is.
- * @param {number} col - The column in the maze grid where the wall is.
- * @param {'positiveX' | 'negativeX' | 'positiveZ' | 'negativeZ'} face - The face of the wall to place the poster on.
- * @param {THREE.Texture} texture - The texture for the poster.
  */
 function createPosterOnWall(row, col, face, texture) {
     const wallX = (col - maze[0].length / 2) * CELL_SIZE;
@@ -186,12 +167,8 @@ function createPosterOnWall(row, col, face, texture) {
     const offset = 0.001;
 
     const posterGeometry = new THREE.PlaneGeometry(CELL_SIZE, WALL_HEIGHT);
-    const posterMaterial = new THREE.MeshStandardMaterial({
-        map: texture,
-        transparent: true
-    });
+    const posterMaterial = new THREE.MeshStandardMaterial({ map: texture, transparent: true });
     const posterMesh = new THREE.Mesh(posterGeometry, posterMaterial);
-
     posterMesh.position.set(wallX, wallY, wallZ);
 
     switch (face) {
@@ -211,9 +188,184 @@ function createPosterOnWall(row, col, face, texture) {
             posterMesh.rotation.y = Math.PI;
             break;
     }
-
     scene.add(posterMesh);
 }
+
+
+// --- GHOST AI UTILITY FUNCTIONS ---
+function worldToGrid(worldPos) {
+    const col = Math.round(worldPos.x / CELL_SIZE + (maze[0].length / 2) - 0.5);
+    const row = Math.round(worldPos.z / CELL_SIZE + (maze.length / 2) - 0.5);
+    return { row, col };
+}
+
+function gridToWorld(row, col) {
+    const x = (col - maze[0].length / 2) * CELL_SIZE;
+    const z = (row - maze.length / 2) * CELL_SIZE;
+    return new CANNON.Vec3(x, PLAYER_RADIUS, z);
+}
+
+function isJunction(row, col) {
+    if (row < 0 || row >= maze.length || col < 0 || col >= maze[0].length || maze[row][col] !== 0) {
+        return false;
+    }
+    let openPaths = 0;
+    if (maze[row - 1]?.[col] === 0) openPaths++;
+    if (maze[row + 1]?.[col] === 0) openPaths++;
+    if (maze[row]?.[col - 1] === 0) openPaths++;
+    if (maze[row]?.[col + 1] === 0) openPaths++;
+    return openPaths > 2;
+}
+
+
+// --- GHOST IMPLEMENTATION ---
+const ghosts = [];
+
+class Ghost {
+    constructor(scene, world, texture, soundBuffer, homeCoords, speed, triggerDistance) {
+        this.scene = scene;
+        this.world = world;
+        this.homeCoords = homeCoords;
+        const homePosition = gridToWorld(homeCoords.row, homeCoords.col);
+        this.speed = speed;
+        this.triggerDistance = triggerDistance;
+        this.state = 'IDLE';
+
+        // Visuals
+        const geometry = new THREE.PlaneGeometry(1.5, 1.5);
+        const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide });
+        this.mesh = new THREE.Mesh(geometry, material);
+        this.mesh.position.copy(homePosition).y += HEAD_HEIGHT / 2;
+        this.scene.add(this.mesh);
+        
+        // Audio
+        this.audio = new THREE.PositionalAudio(listener);
+        this.audio.setBuffer(soundBuffer);
+        this.audio.setLoop(true);
+        this.audio.setRefDistance(10);
+        this.audio.setVolume(0.7);
+        this.mesh.add(this.audio);
+
+        // Physics
+        this.body = new CANNON.Body({
+            mass: 1,
+            shape: new CANNON.Sphere(PLAYER_RADIUS * 1.2),
+            fixedRotation: true
+        });
+        this.body.position.copy(homePosition);
+        this.body.parentGhost = this;
+        this.world.addBody(this.body);
+    }
+
+    update(playerPosition) {
+        if (this.state === 'FROZEN') {
+            return;
+        }
+
+        this.mesh.quaternion.copy(camera.quaternion);
+        this.mesh.position.copy(this.body.position).y += HEAD_HEIGHT / 2;
+
+        const distanceToPlayer = this.body.position.distanceTo(playerPosition);
+        const currentGridPos = worldToGrid(this.body.position);
+
+        switch (this.state) {
+            case 'IDLE':
+                if (distanceToPlayer < this.triggerDistance) {
+                    this.state = 'CHASING';
+                    this.audio.play();
+                }
+                break;
+            case 'CHASING':
+                if (isJunction(currentGridPos.row, currentGridPos.col)) {
+                    const baseFreezeThreshold = 0.2; 
+                    const freezeThreshold = baseFreezeThreshold * this.speed;
+
+                    const junctionWorldCenter = gridToWorld(currentGridPos.row, currentGridPos.col);
+                    const distanceToJunctionCenter = this.body.position.distanceTo(junctionWorldCenter);
+
+                    if (distanceToJunctionCenter < freezeThreshold) {
+                        this.state = 'FROZEN';
+                        if (this.audio.isPlaying) this.audio.stop();
+                        this.body.type = CANNON.Body.STATIC;
+                        this.body.velocity.set(0, 0, 0);
+                        this.body.position.copy(junctionWorldCenter);
+                        this.mesh.material.color.set(0x555555);
+                        this.mesh.material.opacity = 0.7;
+                        return;
+                    }
+                }
+
+                const direction = playerPosition.vsub(this.body.position).unit();
+                this.body.velocity.set(
+                    direction.x * this.speed,
+                    0,
+                    direction.z * this.speed
+                );
+                break;
+        }
+    }
+
+    reset() {
+        if (this.state === 'FROZEN') return;
+        this.state = 'IDLE';
+        if (this.audio.isPlaying) this.audio.stop();
+        const homePosition = gridToWorld(this.homeCoords.row, this.homeCoords.col);
+        this.body.position.copy(homePosition);
+        this.body.velocity.set(0, 0, 0);
+        this.body.angularVelocity.set(0, 0, 0);
+    }
+}
+
+// --- Load and create all ghosts using a data array ---
+const ghostsData = [
+    {
+        texturePath: './ghosts/ghost1.png',
+        soundPath: './ghosts/ghost1.mp3',
+        coords: { row: 1, col: 29 },
+        speed: 5,
+        trigger: CELL_SIZE * 5
+    },
+    {
+        texturePath: './ghosts/ghost2.png',
+        soundPath: './ghosts/ghost2.mp3',
+        coords: { row: 9, col: 15 },
+        speed: 5,
+        trigger: CELL_SIZE * 4
+    }
+];
+
+ghostsData.forEach(data => {
+    const texture = textureLoader.load(data.texturePath);
+    audioLoader.load(data.soundPath, (soundBuffer) => {
+        const ghost = new Ghost(
+            scene,
+            world,
+            texture,
+            soundBuffer,
+            data.coords,
+            data.speed,
+            data.trigger
+        );
+        ghosts.push(ghost);
+    });
+});
+
+// --- GAME RESET LOGIC ---
+function resetGame() {
+    playerBody.position.set(START_POS.x, START_POS.y, START_POS.z);
+    playerBody.velocity.set(0, 0, 0);
+    playerBody.angularVelocity.set(0, 0, 0);
+    for (const ghost of ghosts) {
+        ghost.reset();
+    }
+}
+
+// --- Collision Detection ---
+playerBody.addEventListener('collide', (event) => {
+    if (event.body.parentGhost && event.body.parentGhost.state === 'CHASING') {
+        resetGame();
+    }
+});
 
 // --- APPLY THE SPECIAL TEXTURE(S) ---
 createPosterOnWall(2, 19, 'negativeZ', posterTexture);
@@ -221,7 +373,12 @@ createPosterOnWall(2, 19, 'negativeZ', posterTexture);
 // --- Controls ---
 const keyState = {};
 let isPointerLocked = false;
-instructions.addEventListener('click', () => renderer.domElement.requestPointerLock());
+instructions.addEventListener('click', () => {
+    if (listener.context.state === 'suspended') {
+        listener.context.resume();
+    }
+    renderer.domElement.requestPointerLock();
+});
 document.addEventListener('pointerlockchange', () => {
     isPointerLocked = document.pointerLockElement === renderer.domElement;
     instructions.style.display = isPointerLocked ? 'none' : 'flex';
@@ -263,7 +420,10 @@ function animate() {
     const delta = clock.getDelta();
     world.step(1 / 60, delta, 3);
 
-    // --- Player Force Logic ---
+    for (const ghost of ghosts) {
+        ghost.update(playerBody.position);
+    }
+
     if (isPointerLocked) {
         const moveForce = 1000;
         const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(cameraPivot.quaternion);
@@ -281,10 +441,8 @@ function animate() {
         playerBody.applyForce(force);
     }
 
-    // Sync the VISIBLE body model with the physics body's position
     playerVisualModel.position.copy(playerBody.position);
     
-    // Update camera to a first-person, head-level view
     cameraPivot.position.set(
         playerBody.position.x,
         playerBody.position.y + HEAD_HEIGHT,
